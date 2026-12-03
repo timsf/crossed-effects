@@ -43,12 +43,11 @@ def sample_reglr_posterior(
         alp, bet, tau = init
         alp0, alp = alp[0][0], alp[1:]
 
-    i_ord = np.argsort(i, 0)
     alp_samplers = [xfx.glm.gibbs.LatentGaussSampler(j_) for j_ in j]
     bet_sampler = LatentGaussSampler(1)
 
     while True:
-        alp0, alp = xfx.glm.gibbs.update_coefs(y, n, j, i, i_ord, alp0, alp, eval_reg_pred(x, 0, bet), tau0, tau, 1, True, eval_part, alp_samplers, ome)
+        alp0, alp = xfx.glm.gibbs.update_coefs(y, n, j, i, alp0, alp, eval_reg_pred(x, 0, bet), tau0, tau, 1, True, eval_part, alp_samplers, ome)
         if not np.all(np.isinf(prior_n_tau)):
             tau = xfx.generic.uv_conjugate.update_factor_precision(j, alp, prior_n_tau, prior_est_tau, ome)
         alp0, bet = update_coefs(y, n, x, alp0, bet, xfx.glm.gibbs.eval_lin_pred(i, 0, alp), tau0, 1, eval_part, bet_sampler, ome)
@@ -92,12 +91,11 @@ def sample_disp_posterior(
         alp, bet, tau, phi = init
         alp0, alp = alp[0][0], alp[1:]
 
-    i_ord = np.argsort(i, 0)
     alp_samplers = [xfx.glm.gibbs.LatentGaussSampler(j_) for j_ in j]
     bet_sampler = LatentGaussSampler(1)
 
     while True:
-        alp0, alp = xfx.glm.gibbs.update_coefs(y1, n, j, i, i_ord, alp0, alp, eval_reg_pred(x, 0, bet), tau0, tau, phi, True, eval_part, alp_samplers, ome)
+        alp0, alp = xfx.glm.gibbs.update_coefs(y1, n, j, i, alp0, alp, eval_reg_pred(x, 0, bet), tau0, tau, phi, True, eval_part, alp_samplers, ome)
         if not np.all(np.isinf(prior_n_tau)):
             tau = xfx.generic.uv_conjugate.update_factor_precision(j, alp, prior_n_tau, prior_est_tau, ome)
         alp0, bet = update_coefs(y1, n, x, alp0, bet, xfx.glm.gibbs.eval_lin_pred(i, 0, alp), tau0, phi, eval_part, bet_sampler, ome)

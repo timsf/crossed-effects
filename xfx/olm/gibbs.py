@@ -5,6 +5,7 @@ import numpy as np
 import numpy.typing as npt
 
 import xfx.generic.uv_conjugate
+from xfx.misc.group import group_sum
 from xfx.generic.uv_2o_met import LatentGaussSampler as UvLatentGaussSampler
 from xfx.generic.mv_2o_met import LatentGaussSampler as MvLatentGaussSampler
 
@@ -43,16 +44,14 @@ def sample_posterior(
         alp, tau, ups = init
         alp0, alp = alp[0][0], alp[1:]
 
-    i_ord = np.argsort(i, 0)
-    l_ord = np.argsort(y, 0)
     alp_samplers = [UvLatentGaussSampler(j_) for j_ in j]
     ups_sampler = MvLatentGaussSampler(max(y))
 
     while True:
-        alp0, alp = update_coefs(y, j, i, i_ord, alp0, alp, tau, ups, eval_cdf, alp_samplers, ome)
+        alp0, alp = update_coefs(y, j, i, alp0, alp, tau, ups, eval_cdf, alp_samplers, ome)
         if not np.all(np.isinf(prior_n_tau)):
             tau = xfx.generic.uv_conjugate.update_factor_precision(j, alp, prior_n_tau, prior_est_tau, ome)
-        alp0, ups = update_thresholds(y, i, l_ord, alp0, alp, ups, prior_n_ups, eval_cdf, ups_sampler, ome)
+        alp0, ups = update_thresholds(y, i, alp0, alp, ups, prior_n_ups, eval_cdf, ups_sampler, ome)
         yield [np.array([alp0])] + alp, tau, ups
 
 
@@ -60,7 +59,6 @@ def update_coefs(
     y: FloatArr,
     j: IntArr,
     i: IntArr,
-    i_ord: IntArr,
     alp0: float,
     alp: list[FloatArr],
     tau: FloatArr,
@@ -72,7 +70,7 @@ def update_coefs(
 
     new_alp0, new_alp = alp0, alp.copy()
     for k_, (tau_, sampler_) in enumerate(zip(tau, samplers)):
-        new_alp0, new_alp[k_] = update_single_coef(y, j, i, i_ord, k_, new_alp0, new_alp, tau_, ups,
+        new_alp0, new_alp[k_] = update_single_coef(y, j, i, k_, new_alp0, new_alp, tau_, ups,
                                                    eval_cdf, sampler_, ome)
     return new_alp0, new_alp
 
@@ -81,7 +79,6 @@ def update_single_coef(
     y: FloatArr,
     j: IntArr,
     i: IntArr,
-    i_ord: IntArr,
     k_: int,
     alp0: float,
     alp: list[FloatArr],
@@ -93,7 +90,7 @@ def update_single_coef(
 ) -> tuple[float, FloatArr]:
 
     def eval_log_p(b: FloatArr) -> tuple[FloatArr, FloatArr, FloatArr]:
-        log_p, dk_log_p, d2k_log_p = eval_coef_blocks(y, j, i, i_ord, alp0, alp[:k_] + [b - alp0] + alp[(k_ + 1):],
+        log_p, dk_log_p, d2k_log_p = eval_coef_blocks(y, j, i, alp0, alp[:k_] + [b - alp0] + alp[(k_ + 1):],
                                                       ups, eval_cdf, k_)
         return log_p, dk_log_p, d2k_log_p
 
@@ -108,7 +105,6 @@ def eval_coef_blocks(
     y: FloatArr,
     j: IntArr,
     i: IntArr,
-    i_ord: IntArr,
     alp0: float,
     alp: list[FloatArr],
     ups: FloatArr,
@@ -127,15 +123,13 @@ def eval_coef_blocks(
     d2_log_f = d2eta_pmf / pmf - np.square(deta_pmf / pmf)
 
     if k_ is not None:
-        brk = np.cumsum(np.bincount(i[:, k_], minlength=j[k_]))[:-1]
-        return groupby(log_f, i_ord[:, k_], brk, sum), groupby(d_log_f, i_ord[:, k_], brk, sum), \
-               groupby(d2_log_f, i_ord[:, k_], brk, sum)
+        return group_sum(i[:, k_], log_f, j[k_]), group_sum(i[:, k_], d_log_f, j[k_]), \
+               group_sum(i[:, k_], d2_log_f, j[k_])
     return np.sum(log_f, 0)[np.newaxis], np.sum(d_log_f, 0)[np.newaxis], np.sum(d2_log_f, 0)[np.newaxis]
 
 def update_thresholds(
     y: FloatArr,
     i: IntArr,
-    l_ord: IntArr,
     alp0: float,
     alp: list[FloatArr],
     ups: FloatArr,
@@ -148,7 +142,7 @@ def update_thresholds(
     def eval_log_p(p: FloatArr) -> tuple[FloatArr, FloatArr, FloatArr]:
         if np.any(np.diff(p[0]) < 0):
             return np.array([-np.inf]), np.zeros((1, len(p[0]))), np.zeros(2 * (len(p[0]),))
-        log_p, d_log_p, d2_log_p = eval_thresh_blocks(y, i, l_ord, alp, p[0], eval_cdf)
+        log_p, d_log_p, d2_log_p = eval_thresh_blocks(y, i, alp, p[0], eval_cdf)
         return np.array([log_p]), d_log_p[np.newaxis], d2_log_p
 
     phi = ups - alp0
@@ -162,7 +156,6 @@ def update_thresholds(
 def eval_thresh_blocks(
     y: FloatArr,
     i: IntArr,
-    l_ord: IntArr,
     alp: list[FloatArr],
     phi: FloatArr,
     eval_cdf: Cdfunc,
@@ -178,8 +171,7 @@ def eval_thresh_blocks(
     d_log_f = (deta_cdf.T / pmf).T
     d2_log_f = np.array([np.diag(d2eta_cdf_ / pmf_) - np.outer(deta_cdf_, deta_cdf_) / np.square(pmf_) for pmf_, deta_cdf_, d2eta_cdf_ in zip(pmf, deta_cdf, d2eta_cdf)])
 
-    brk = np.cumsum(np.bincount(y))[:-1]
-    grp_log_f, grp_d_log_f, grp_d2_log_f = tuple([groupby(dn_log_f, l_ord, brk, sum) for dn_log_f in (log_f, d_log_f, d2_log_f)])
+    grp_log_f, grp_d_log_f, grp_d2_log_f = (group_sum(y, dn_log_f, max(y) + 1) for dn_log_f in (log_f, d_log_f, d2_log_f))
 
     log_p = sum(grp_log_f)
     d_log_p = np.zeros(len(phi))
@@ -194,13 +186,3 @@ def eval_thresh_blocks(
     d2_log_p[-1, -1] += grp_d2_log_f[max(y), 0, 0]
 
     return log_p, d_log_p, d2_log_p
-
-
-def groupby(
-    arr: FloatArr,
-    ord: IntArr,
-    brk: IntArr,
-    f: Callable[[FloatArr], float],
-) -> FloatArr:
-
-    return np.array([f(a) for a in np.split(arr[ord], brk)])

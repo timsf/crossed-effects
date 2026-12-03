@@ -6,6 +6,7 @@ import numpy.typing as npt
 
 import xfx.glm.generic
 import xfx.generic.uv_conjugate
+from xfx.misc.group import group_sum
 from xfx.generic.uv_2o_met import LatentGaussSampler
 
 
@@ -42,11 +43,10 @@ def sample_reglr_posterior(
         alp, tau = init
         alp0, alp = alp[0][0], alp[1:]
 
-    i_ord = np.argsort(i, 0)
     samplers = [LatentGaussSampler(j_) for j_ in j]
 
     while True:        
-        alp0, alp = update_coefs(y, n, j, i, i_ord, alp0, alp, 0, tau0, tau, 1, collapse, eval_part, samplers, ome)
+        alp0, alp = update_coefs(y, n, j, i, alp0, alp, 0, tau0, tau, 1, collapse, eval_part, samplers, ome)
         if not np.all(np.isinf(prior_n_tau)):
             tau = xfx.generic.uv_conjugate.update_factor_precision(j, alp, prior_n_tau, prior_est_tau, ome)
         yield [np.array([alp0])] + alp, tau
@@ -88,11 +88,10 @@ def sample_disp_posterior(
         alp, tau, phi = init
         alp0, alp = alp[0][0], alp[1:]
 
-    i_ord = np.argsort(i, 0)
     samplers = [LatentGaussSampler(j_) for j_ in j]
 
     while True:
-        alp0, alp = update_coefs(y1, n, j, i, i_ord, alp0, alp, 0, tau0, tau, phi, collapse, eval_part, samplers, ome)
+        alp0, alp = update_coefs(y1, n, j, i, alp0, alp, 0, tau0, tau, phi, collapse, eval_part, samplers, ome)
         if not np.all(np.isinf(prior_n_tau)):
             tau = xfx.generic.uv_conjugate.update_factor_precision(j, alp, prior_n_tau, prior_est_tau, ome)
         phi = xfx.glm.generic.update_dispersion(y1, y2, n, eval_lin_pred(i, alp0, alp), phi, eval_part, eval_base, prior_n_phi, prior_est_phi, ome)
@@ -104,7 +103,6 @@ def update_coefs(
     n: FloatArr,
     j: IntArr,
     i: IntArr,
-    i_ord: IntArr,
     alp0: float,
     alp: list[FloatArr],
     eps: float | FloatArr,
@@ -119,7 +117,7 @@ def update_coefs(
 
     new_alp0, new_alp = alp0, alp.copy()
     for k_, (tau_, sampler_) in enumerate(zip(tau, samplers)):
-        new_alp0, new_alp[k_] = update_single_coef(y1, n, j, i, i_ord, k_, new_alp0, new_alp, eps, tau0, tau_,
+        new_alp0, new_alp[k_] = update_single_coef(y1, n, j, i, k_, new_alp0, new_alp, eps, tau0, tau_,
                                                    phi, collapse, eval_part, sampler_, ome)
     return new_alp0, new_alp
 
@@ -129,7 +127,6 @@ def update_single_coef(
     n: FloatArr,
     j: IntArr,
     i: IntArr,
-    i_ord: IntArr,
     k_: int,
     alp0: float,
     alp: list[FloatArr],
@@ -144,7 +141,7 @@ def update_single_coef(
 ) -> tuple[float, FloatArr]:
 
     def eval_log_p(b: FloatArr) -> tuple[FloatArr, FloatArr, FloatArr]:
-        log_p, dk_log_p, d2k_log_p = eval_kernel(y1, n, j, i, i_ord, alp0 + eps, alp[:k_] + [b - alp0] + alp[(k_ + 1):],
+        log_p, dk_log_p, d2k_log_p = eval_kernel(y1, n, j, i, alp0 + eps, alp[:k_] + [b - alp0] + alp[(k_ + 1):],
                                                  eval_part, k_)
         return log_p / phi, dk_log_p / phi, d2k_log_p / phi
 
@@ -155,7 +152,7 @@ def update_single_coef(
         new_alp_ = new_bet_ - new_alp0
     else:
         new_alp_ = new_bet_ - alp0
-        new_alp0 = update_intercept(y1, n, j, i, i_ord, alp0, alp[:k_] + [new_alp_] + alp[(k_ + 1):], eps,
+        new_alp0 = update_intercept(y1, n, j, i, alp0, alp[:k_] + [new_alp_] + alp[(k_ + 1):], eps,
                                     tau0, phi, eval_part, ome)
     return new_alp0, new_alp_
 
@@ -165,7 +162,6 @@ def update_intercept(
     n: FloatArr,
     j: IntArr,
     i: IntArr,
-    i_ord: IntArr,
     alp0: float,
     alp: list[FloatArr],
     eps: float | FloatArr,
@@ -176,7 +172,7 @@ def update_intercept(
 ) -> float:
 
     def eval_log_p(a: FloatArr) -> tuple[FloatArr, FloatArr, FloatArr]:
-        log_p, dk_log_p, d2k_log_p = eval_kernel(y1, n, j, i, i_ord, a[0] + eps, alp, eval_part, None)
+        log_p, dk_log_p, d2k_log_p = eval_kernel(y1, n, j, i, a[0] + eps, alp, eval_part, None)
         return log_p / phi, dk_log_p / phi, d2k_log_p / phi
 
     sampler = LatentGaussSampler(1)
@@ -189,7 +185,6 @@ def eval_kernel(
     n: FloatArr,
     j: IntArr,
     i: IntArr,
-    i_ord: IntArr,
     eps: float | FloatArr,
     alp: list[FloatArr],
     eval_part: xfx.glm.generic.PartFunc,
@@ -200,15 +195,9 @@ def eval_kernel(
     log_p, d_log_p, d2_log_p = xfx.glm.generic.eval_densities(y1, n, eta, eval_part)
 
     if k_ is not None:
-        brk = np.cumsum(np.bincount(i[:, k_], minlength=j[k_]))[:-1]
-        return groupby(log_p, i_ord[:, k_], brk), groupby(d_log_p, i_ord[:, k_], brk), \
-               groupby(d2_log_p, i_ord[:, k_], brk)
+        return group_sum(i[:, k_], log_p, j[k_]), group_sum(i[:, k_], d_log_p, j[k_]), \
+               group_sum(i[:, k_], d2_log_p, j[k_])
     return np.sum(log_p, 0)[np.newaxis], np.sum(d_log_p, 0)[np.newaxis], np.sum(d2_log_p, 0)[np.newaxis]
-
-
-def groupby(arr: FloatArr, ord: IntArr, brk: IntArr) -> FloatArr:
-
-    return np.array([np.sum(a) for a in np.split(arr[ord], brk)])
 
 
 def eval_lin_pred(i: IntArr, eps: float | FloatArr, alp: list[FloatArr]) -> FloatArr:
