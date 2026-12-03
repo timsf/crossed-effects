@@ -48,13 +48,12 @@ def sample_posterior(
         alp, bet, tau = init
         alp0, alp = alp[0][0], alp[1:]
 
-    i_ord = np.argsort(i, 0)
     alp0_sampler = xfx.mvglm.gibbs.LatentGaussSampler(1)
     alp_samplers = [xfx.mvglm.gibbs.LatentGaussSampler(j_) for j_ in j]
     bet_sampler = LatentGaussSampler(1)
 
     while True:
-        alp0, alp = xfx.mvglm.gibbs.update_coefs(y, n, j, i, i_ord, alp0, alp, eval_reg_pred(x, np.zeros_like(alp0), bet), tau0, tau, eval_part, alp0_sampler, alp_samplers, True, ome)
+        alp0, alp = xfx.mvglm.gibbs.update_coefs(y, n, j, i, alp0, alp, eval_reg_pred(x, np.zeros_like(alp0), bet), tau0, tau, eval_part, alp0_sampler, alp_samplers, True, ome)
         if not np.all(np.isinf(prior_n_tau)):
             tau = xfx.generic.mv_conjugate.update_factor_precision(j, alp, prior_n_tau, prior_est_tau, ome)
         alp0, bet = update_coefs(y, n, x, alp0, bet, xfx.mvglm.gibbs.eval_lin_pred(i, np.zeros_like(alp0), alp), tau0, eval_part2, bet_sampler, ome)
